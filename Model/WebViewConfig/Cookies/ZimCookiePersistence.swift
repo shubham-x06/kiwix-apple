@@ -25,12 +25,12 @@ import OSLog
 final class CookiePersistenceInFiles: ZIMCookiePersistence {
     private let fileURL: URL
     private let debouncer: Debouncer
-    init(fileURL: URL = URL.documentsDirectory.appending(component: "zimCookies.json", directoryHint: .notDirectory)) {
-        self.fileURL = fileURL
+    init() {
+        fileURL = URL.documentsDirectory.appending(component: "zimCookies.json", directoryHint: .notDirectory)
         debouncer = Debouncer()
     }
     func load() -> [UUID: String] {
-        let path = fileURL.path(percentEncoded: false)
+        let path = fileURL.path()
         guard FileManager.default.fileExists(atPath: path) else {
             return [:]
         }
@@ -52,7 +52,7 @@ final class CookiePersistenceInFiles: ZIMCookiePersistence {
         }
     }
     
-    nonisolated static func saveToFile(_ values: [UUID: String], fileURL: URL) async {
+    nonisolated private static func saveToFile(_ values: [UUID: String], fileURL: URL) async {
         guard let data = try? JSONEncoder().encode(values) else {
 #if DEBUG
             Log.Cookies.error("cannot encode data: \(values)")
@@ -61,7 +61,7 @@ final class CookiePersistenceInFiles: ZIMCookiePersistence {
 #endif
             return
         }
-        let path = fileURL.path(percentEncoded: false)
+        let path = fileURL.path()
         do {
             if !FileManager.default.fileExists(atPath: path) {
                 if FileManager.default.createFile(atPath: path, contents: data) {
