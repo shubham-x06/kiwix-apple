@@ -1,0 +1,61 @@
+name: Verify download diagnostics on macOS
+on:
+  push:
+    branches: [test/1935-diagnostics]
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Compare original and patched diagnostics with the runner's Downloads directory
+        run: |
+          set -eu
+          sw_vers
+          swift --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          for version, rev in [('Before','9d570d014e0ea21110606c1063d5d44ba8e60569'),('After','b90ddbfb65dc68f5772af3562090c185939d8f87')]:
+              def source(path):
+                  return subprocess.check_output(['git','show',rev+':Model/'+path+'.swift']).decode()
+              dest=source('Downloads/DownloadDestination')
+              diag=source('Utilities/DownloadDiagnostics')
+              text='import Foundation\nimport OSLog\nenum Log { static let DownloadService = Logger() }\n'
+              text+=dest[dest.index('enum DownloadDestination'):dest.index('    static func alternateLocalPathFor')]+'}\n'
+              text+='enum DownloadDiagnostics {\n'+diag[diag.index('    static func testWritingAFile'):diag.index('    private static func logPath')]+'}\n'
+              text+='''
+          let fm = FileManager.default
+          let downloads = DownloadDestination.downloadLocalFolder()!
+          try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+          let file = downloads.appendingPathComponent("diag.test")
+          let tmp = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!, isDirectory: true)
+          precondition(!fm.fileExists(atPath:tmp.appendingPathComponent("diag.test").path(percentEncoded:false)))
+          let sentinel = Data("preserve this file".utf8)
+          try sentinel.write(to: file, options: .withoutOverwriting)
+          defer { if (try? Data(contentsOf: file)) == sentinel { try? fm.removeItem(at: file) } }
+          let snapshot = try Set(fm.contentsOfDirectory(atPath: downloads.path(percentEncoded:false)))
+          print("Seeded Downloads/diag.test, temporary diag.test absent")
+          DownloadDiagnostics.testWritingAFile()
+          let exists = fm.fileExists(atPath:file.path(percentEncoded:false))
+          print("Destination exists after diagnostics:", exists)
+          precondition(exists == EXPECTED)
+          if exists {
+              let data = try Data(contentsOf: file)
+              precondition(data == sentinel)
+              let after = try Set(fm.contentsOfDirectory(atPath: downloads.path(percentEncoded:false)))
+              precondition(after == snapshot)
+              print("PASS original bytes preserved and no new Downloads files")
+          }
+          '''
+              Path(version+'.swift').write_text(text.replace('EXPECTED',str(version=='After').lower()))
+          PY
+          for version in Before After; do
+            echo "$version"
+            swift "$version.swift"
+          done
